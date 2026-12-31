@@ -32,5 +32,6 @@ Les sauvegardes et la liste des dossiers récents sont propres au navigateur uti
 
 ## Versions
 
-Le numéro de version est la constante `VERSION` de `index.html`. Chaque version est publiée dans les
-[releases](https://github.com/desmond8500/DashGallery/releases) sous le nom `DashGallery-<version>.html`.
+Le numéro de version est la constante `VERSION` de `index.html`. Le build d'une version est une copie de
+cette page nommée `DashGallery-<version>.html`, à joindre à la
+[release](https://github.com/desmond8500/DashGallery/releases) correspondante.
