@@ -212,7 +212,7 @@
   <div v-if="!items.length && !loading" class="empty">
     <p style="font-size:42px;margin:0">🖼️ 🎬</p>
     <p>Cliquez sur « Choisir un dossier » pour indexer vos images et vidéos.</p>
-    <p style="font-size:13px">Chrome / Edge recommandés : l'index <code>index.json</code> (avec descriptions, catégories et tags) est écrit dans le dossier, et le renommage, le déplacement et la suppression de fichiers sont possibles.</p>
+    <p v-if="!inApp" style="font-size:13px">Chrome / Edge recommandés : l'index <code>index.json</code> (avec descriptions, catégories et tags) est écrit dans le dossier, et le renommage, le déplacement et la suppression de fichiers sont possibles.</p>
     <div v-if="recent.length" class="recent">
       <button v-for="r in recent" :key="r.id" @click="reopen(r.id)">Rouvrir « {{ r.name }} »</button>
     </div>
@@ -498,7 +498,8 @@
 </script>
 
 <script>
-const VERSION = '2.1.0';
+const VERSION = '2.2.0';
+const APP = window.dashApp;   // présent quand la page tourne dans l'application portable (app/)
 const { createApp, ref, reactive, computed, watch, onMounted, onBeforeUnmount } = Vue;
 
 /* ---------- Utilitaires ---------- */
@@ -1000,6 +1001,7 @@ createApp({
     async function loadRecent() {
       try {
         folderRecords = (await store('folders', 'readonly', s => s.getAll())).sort((a, b) => b.last - a.last);
+        if (APP) for (const r of folderRecords) r.handle = APP.revive(r.handle);
         recent.value = folderRecords.slice(0, 5).map(r => ({ id: r.id, name: r.name }));
       } catch (e) { /* stockage indisponible : pas de dossiers récents */ }
     }
@@ -1723,7 +1725,7 @@ createApp({
       filtered, current, viewerIndex, viewerUrl,
       selectMode, selected, selectedItems, hiddenSelected, selectionTags,
       bulk, bulkTitle, bulkTargets, organizePlan,
-      version: VERSION, opened, recent, reopen, folderName,
+      version: VERSION, inApp: !!APP, opened, recent, reopen, folderName,
       db, dbTabs, dbStats, dbRows, dbPages, dbPageRows, dbTerms, importInput,
       openDb, closeDb, checkDb, syncDb, editRow, renameTerm, deleteTerm, clearDb, importDb,
       downloadCsv, manualSnapshot, restoreSnapshot, deleteSnapshot,

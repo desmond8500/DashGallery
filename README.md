@@ -10,6 +10,20 @@ Ouvrez `index.html` dans le navigateur, puis « Choisir un dossier ».
 - **Chrome / Edge** : accès complet (renommer, déplacer, supprimer, base enregistrée dans le dossier).
 - **Firefox / Safari** : fichiers en lecture seule, base enregistrée dans le navigateur.
 
+## Application portable (Windows)
+
+`DashGallery-<version>.exe` : un seul fichier, sans installation, qui affiche cette même page dans sa propre
+fenêtre avec l'accès complet au disque, quel que soit le navigateur habituel (Firefox compris).
+
+- L'affichage utilise WebView2, le moteur web fourni avec Windows 10 et 11. S'il manque, la page s'ouvre dans le
+  navigateur par défaut, toujours avec l'accès complet ; l'option `-navigateur` force ce mode.
+- La base reste le fichier `index.json` du dossier ouvert : l'application et Chrome / Edge partagent la même.
+- Les sauvegardes, les dossiers récents et le journal sont dans `%LocalAppData%\DashGallery`.
+- La page dialogue avec un serveur local (`127.0.0.1:17843`) protégé par un jeton et limité aux dossiers choisis.
+
+Construire (Go requis) : `app/build.sh`, qui produit `app/dist/DashGallery-<version>.exe` à partir de `index.html`.
+Le code est dans `app/` ; `bridge.js` y fournit à la page l'équivalent de File System Access API.
+
 ## Galerie
 
 Recherche, filtres (type, catégorie, tag, dossier), tri, visionneuse avec édition, sélection multiple
@@ -38,5 +52,5 @@ Les sauvegardes et la liste des dossiers récents sont propres au navigateur uti
 ## Versions
 
 Le numéro de version est la constante `VERSION` de `index.html`. Le build d'une version est une copie de
-cette page nommée `DashGallery-<version>.html`, à joindre à la
+cette page nommée `DashGallery-<version>.html`, et l'application `DashGallery-<version>.exe`, à joindre à la
 [release](https://github.com/desmond8500/DashGallery/releases) correspondante.
