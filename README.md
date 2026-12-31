@@ -15,6 +15,11 @@ Ouvrez `index.html` dans le navigateur, puis « Choisir un dossier ».
 Recherche, filtres (type, catégorie, tag, dossier), tri, visionneuse avec édition, sélection multiple
 (catégorie, tags, déplacement, suppression).
 
+- **Sans tag** (dans le filtre des tags) liste les fichiers à étiqueter. Après chaque enregistrement, la
+  visionneuse passe au suivant.
+- **Ranger par catégorie** déplace les fichiers affichés, ou la sélection, dans un dossier au nom de leur
+  catégorie. Les dossiers manquants sont créés, et une catégorie peut être donnée aux fichiers qui n'en ont pas.
+
 ## Base de données
 
 Bouton **🗄 Base de données** :

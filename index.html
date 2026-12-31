@@ -174,6 +174,7 @@
     <button v-if="items.length" :class="{active: selectMode}" @click="toggleSelectMode">
       {{ selectMode ? 'Terminer la sélection' : 'Sélectionner' }}
     </button>
+    <button v-if="items.length" :disabled="loading || working || !hasRoot || !filtered.length" @click="openBulk('organize', 'visible')" :title="hasRoot ? 'Déplace les fichiers affichés dans le dossier de leur catégorie' : 'Chrome / Edge uniquement'">Ranger par catégorie</button>
     <span class="spacer"></span>
     <template v-if="items.length">
       <button :class="{active: filter==='all'}" @click="filter='all'">Tous ({{ items.length }})</button>
@@ -186,6 +187,7 @@
       </select>
       <select v-model="tagFilter">
         <option value="">Tous les tags</option>
+        <option value="__none__">Sans tag ({{ dbStats.noTags }})</option>
         <option v-for="t in allTags" :key="t" :value="t">#{{ t }}</option>
       </select>
       <select v-model="folderFilter">
@@ -237,6 +239,7 @@
     <button :disabled="working || !selectedItems.length" @click="openBulk('category')">Catégorie</button>
     <button :disabled="working || !selectedItems.length" @click="openBulk('tags')">Tags</button>
     <button :disabled="working || !selectedItems.length || !hasRoot" @click="openBulk('move')" :title="hasRoot ? '' : 'Chrome / Edge uniquement'">Déplacer</button>
+    <button :disabled="working || !selectedItems.length || !hasRoot" @click="openBulk('organize')" :title="hasRoot ? '' : 'Chrome / Edge uniquement'">Ranger par catégorie</button>
     <button class="danger" :disabled="working || !selectedItems.length || !hasRoot" @click="bulkDelete" :title="hasRoot ? '' : 'Chrome / Edge uniquement'">Supprimer</button>
   </div>
 
@@ -244,7 +247,7 @@
   <div v-if="bulk.open" class="modal" @click.self="closeBulk">
     <div class="dialog">
       <h2>{{ bulkTitle }}</h2>
-      <p class="meta">{{ selectedItems.length }} fichier(s) concerné(s)</p>
+      <p class="meta">{{ bulkTargets.length }} fichier(s) concerné(s)</p>
 
       <template v-if="bulk.kind === 'category'">
         <label>Nouvelle catégorie</label>
@@ -274,10 +277,28 @@
         <small class="hint">Laissez vide pour la racine du dossier. Les dossiers manquants sont créés. En cas de nom déjà pris, le fichier devient « nom (1).ext ».</small>
       </template>
 
+      <template v-else-if="bulk.kind === 'organize'">
+        <label>Créer les dossiers de catégorie dans</label>
+        <input type="text" v-model="bulk.folder" list="organize-folder-list" placeholder="(racine)" aria-label="Dossier parent">
+        <datalist id="organize-folder-list"><option v-for="f in folders" :key="f" :value="f"></option></datalist>
+        <template v-if="organizePlan.without">
+          <label>Catégorie à donner aux {{ organizePlan.without }} fichier(s) sans catégorie</label>
+          <input type="text" v-model="bulk.category" list="organize-cat-list" placeholder="(laisser ces fichiers en place)" maxlength="80" aria-label="Catégorie par défaut">
+          <datalist id="organize-cat-list"><option v-for="c in categories" :key="c" :value="c"></option></datalist>
+        </template>
+        <div class="note">
+          <template v-if="organizePlan.groups.length">Fichiers à déplacer :
+            <ul><li v-for="g in organizePlan.groups" :key="g.dest">📁 {{ g.dest }} : {{ g.count }}</li></ul>
+          </template>
+          <template v-else>Aucun fichier à déplacer.</template>
+        </div>
+        <small class="hint">Les dossiers et catégories manquants sont créés. Les fichiers déjà rangés ne bougent pas. En cas de nom déjà pris, le fichier devient « nom (1).ext ».</small>
+      </template>
+
       <div v-if="bulk.error" class="err">⚠ {{ bulk.error }}</div>
       <div class="actions">
         <button :disabled="bulk.busy" @click="closeBulk">Annuler</button>
-        <button class="primary" :disabled="bulk.busy" @click="applyBulk">{{ bulk.busy ? bulk.progress : 'Appliquer' }}</button>
+        <button class="primary" :disabled="bulk.busy" @mousedown.prevent @click="applyBulk">{{ bulk.busy ? bulk.progress : 'Appliquer' }}</button>
       </div>
     </div>
   </div>
@@ -449,7 +470,7 @@
       <datalist id="tag-list"><option v-for="t in allTags" :key="t" :value="t"></option></datalist>
 
       <div class="actions">
-        <button class="primary" :disabled="busy || !formDirty" @click="save">{{ busy ? '...' : 'Enregistrer' }}</button>
+        <button class="primary" :disabled="busy || !formDirty" @mousedown.prevent @click="save">{{ busy ? '...' : 'Enregistrer' }}</button>
         <button class="danger" :disabled="busy || !hasRoot" @click="remove">Supprimer</button>
       </div>
       <small v-if="formDirty" class="warn">● Modifications non enregistrées</small>
@@ -477,7 +498,7 @@
 </script>
 
 <script>
-const VERSION = '2.0.0';
+const VERSION = '2.1.0';
 const { createApp, ref, reactive, computed, watch, onMounted, onBeforeUnmount } = Vue;
 
 /* ---------- Utilitaires ---------- */
@@ -733,7 +754,7 @@ createApp({
     const selected = ref(new Set());
     let lastIndex = null;
     const bulk = reactive({
-      open: false, kind: '', busy: false, progress: '', error: '',
+      open: false, kind: '', scope: 'selection', busy: false, progress: '', error: '',
       category: '', clearCategory: false,
       addTags: [], tagInput: '', removeTags: [],
       folder: '',
@@ -768,7 +789,8 @@ createApp({
         if (filter.value !== 'all' && i.type !== filter.value) return false;
         if (catFilter.value === '__none__' && i.category) return false;
         if (catFilter.value && catFilter.value !== '__none__' && i.category !== catFilter.value) return false;
-        if (tagFilter.value && !(i.tags || []).includes(tagFilter.value)) return false;
+        if (tagFilter.value === '__none__' && (i.tags || []).length) return false;
+        if (tagFilter.value && tagFilter.value !== '__none__' && !(i.tags || []).includes(tagFilter.value)) return false;
         if (folderFilter.value) {
           const f = folderOf(i.path);
           if (f !== folderFilter.value && !f.startsWith(folderFilter.value + '/')) return false;
@@ -1088,6 +1110,7 @@ createApp({
       return '';
     }
 
+    let leftFilter = false;
     async function save() {
       const it = current.value;
       if (!it || busy.value) return false;
@@ -1130,7 +1153,9 @@ createApp({
 
         // Repositionne la visionneuse (le tri ou les filtres ont pu changer l'ordre)
         const pos = filtered.value.findIndex(i => i.path === target.path);
-        viewerIndex.value = pos === -1 ? null : pos;
+        leftFilter = pos === -1;       // ex. filtre « Sans tag » : le fichier suivant prend sa place
+        const last = filtered.value.length - 1;
+        viewerIndex.value = !leftFilter ? pos : last < 0 ? null : Math.min(viewerIndex.value, last);
         if (pos !== -1 && target === it) fillForm(it);
 
         await persist(message);
@@ -1206,10 +1231,15 @@ createApp({
       category: 'Définir la catégorie',
       tags: 'Ajouter / retirer des tags',
       move: 'Déplacer vers un dossier',
+      organize: 'Ranger par catégorie',
     }[bulk.kind] || ''));
 
-    function openBulk(kind) {
-      if (!selectedItems.value.length) return;
+    // Fichiers visés : la sélection, ou tous les fichiers affichés
+    const bulkTargets = computed(() => bulk.scope === 'visible' ? filtered.value : selectedItems.value);
+
+    function openBulk(kind, scope = 'selection') {
+      bulk.scope = scope;
+      if (!bulkTargets.value.length) return;
       Object.assign(bulk, {
         open: true, kind, busy: false, progress: '', error: '',
         category: '', clearCategory: false,
@@ -1235,6 +1265,7 @@ createApp({
       if (bulk.kind === 'category') return applyBulkCategory();
       if (bulk.kind === 'tags') return applyBulkTags();
       if (bulk.kind === 'move') return applyBulkMove();
+      if (bulk.kind === 'organize') return applyOrganize();
     }
 
     async function applyBulkCategory() {
@@ -1282,14 +1313,23 @@ createApp({
       const list = selectedItems.value.filter(i => folderOf(i.path) !== dest);
       if (!list.length) { bulk.error = 'Les fichiers sélectionnés sont déjà dans ce dossier.'; return; }
 
-      bulk.busy = true;
+      const { ok, failed } = await moveItems(list, () => dest);
+      bulk.open = false;
+      await persist(`${ok} fichier(s) déplacé(s) vers « ${dest || 'la racine'} ».`);
+      showFailures(failed);
+    }
+
+    // Déplace chaque fichier vers destOf(fichier)
+    async function moveItems(list, destOf) {
       const failed = [];
       let ok = 0;
+      bulk.busy = true;
       try {
         for (let k = 0; k < list.length; k++) {
           const it = list[k];
           bulk.progress = `Déplacement ${k + 1} / ${list.length}...`;
           try {
+            const dest = await destOf(it);
             const newName = await uniqueName(dest, it.name);
             await relocateOnDisk(it, dest, newName);
             const idx = items.value.findIndex(i => i.path === it.path);
@@ -1303,12 +1343,82 @@ createApp({
         }
       } finally {
         bulk.busy = false;
-        bulk.open = false;
       }
-      await persist(`${ok} fichier(s) déplacé(s) vers « ${dest || 'la racine'} ».`);
+      return { ok, failed };
+    }
+    function showFailures(failed) {
       if (failed.length) {
         error.value = `${failed.length} échec(s) : ` + failed.slice(0, 5).join(' ; ') + (failed.length > 5 ? ' ...' : '');
       }
+    }
+
+    /* ----- Rangement par catégorie ----- */
+    // Nom de dossier valable pour une catégorie
+    function categoryFolder(category) {
+      return category.replace(/[\\/:*?"<>|\x00-\x1f]/g, '-').replace(/^[.\s]+|[.\s]+$/g, '') || 'Sans nom';
+    }
+    // Catégorie et dossier visés pour un fichier ; null s'il n'a rien à faire
+    function organizeTarget(it, parent, fallbackCategory) {
+      const category = it.category || fallbackCategory;
+      if (!category) return null;
+      let dest = joinPath(parent, categoryFolder(category));
+      // Reprend un dossier connu qui ne diffère que par la casse
+      dest = folders.value.find(f => f.toLowerCase() === dest.toLowerCase()) || dest;
+      const here = folderOf(it.path);
+      return { category, dest, placed: here === dest || here.startsWith(dest + '/') };
+    }
+    const organizePlan = computed(() => {
+      const groups = new Map();
+      let without = 0;
+      if (bulk.open && bulk.kind === 'organize') {
+        for (const it of bulkTargets.value) {
+          if (!it.category) without++;
+          const t = organizeTarget(it, normalizeFolder(bulk.folder), bulk.category.trim());
+          if (t && !t.placed) groups.set(t.dest, (groups.get(t.dest) || 0) + 1);
+        }
+      }
+      return { without, groups: [...groups].map(([dest, count]) => ({ dest, count })).sort((a, b) => a.dest.localeCompare(b.dest, 'fr')) };
+    });
+
+    // Nom réel d'un sous-dossier sur le disque, sans tenir compte de la casse
+    async function existingDest(dest) {
+      const parent = folderOf(dest), name = dest.slice(parent ? parent.length + 1 : 0);
+      const dir = await getDirByPath(parent, true);
+      let found = name;
+      for await (const [n, h] of dir.entries()) {
+        if (h.kind !== 'directory') continue;
+        if (n === name) return dest;
+        if (n.toLowerCase() === name.toLowerCase()) found = n;
+      }
+      return joinPath(parent, found);
+    }
+
+    async function applyOrganize() {
+      if (!source.root) { bulk.error = 'Déplacement impossible sans accès en écriture (utilisez Chrome ou Edge).'; return; }
+      const parent = normalizeFolder(bulk.folder);
+      const problem = validateFolder(parent);
+      if (problem) { bulk.error = problem; return; }
+      const targets = new Map();
+      let assigned = 0;
+      const list = [];
+      // Le plan est figé avant toute modification : les filtres peuvent changer la liste affichée
+      for (const it of [...bulkTargets.value]) {
+        const t = organizeTarget(it, parent, bulk.category.trim());
+        if (!t) continue;
+        targets.set(it.path, t);
+        list.push(it);
+      }
+      if (!list.some(it => !it.category || !targets.get(it.path).placed)) { bulk.error = 'Aucun fichier à ranger.'; return; }
+      for (const it of list) {
+        if (!it.category) { it.category = targets.get(it.path).category; assigned++; }
+      }
+      const { ok, failed } = await moveItems(
+        list.filter(it => !targets.get(it.path).placed),
+        it => existingDest(targets.get(it.path).dest)
+      );
+      bulk.open = false;
+      await commitDb(`${ok} fichier(s) rangé(s) par catégorie.` + (assigned ? ` Catégorie ajoutée à ${assigned} fichier(s).` : ''));
+      showFailures(failed);
     }
 
     async function bulkDelete() {
@@ -1407,7 +1517,7 @@ createApp({
     // Après un changement global : enregistre et retire les filtres devenus sans objet
     async function commitDb(msg) {
       if (catFilter.value !== '__none__' && !categories.value.includes(catFilter.value)) catFilter.value = '';
-      if (!allTags.value.includes(tagFilter.value)) tagFilter.value = '';
+      if (tagFilter.value !== '__none__' && !allTags.value.includes(tagFilter.value)) tagFilter.value = '';
       await persist(msg);
     }
 
@@ -1577,9 +1687,12 @@ createApp({
     }
 
     async function move(d) {
-      const n = filtered.value.length;
-      if (!n || busy.value || !(await guard())) return;
+      if (!filtered.value.length || busy.value) return;
+      leftFilter = false;
+      if (!(await guard())) return;
       error.value = '';
+      const n = filtered.value.length;
+      if (!n || (leftFilter && d > 0)) return;   // le suivant est déjà affiché
       viewerIndex.value = ((viewerIndex.value ?? 0) + d + n) % n;
     }
 
@@ -1609,7 +1722,7 @@ createApp({
       error, status, hasRoot, fallback, form, formDirty, counts, categories, allTags, folders,
       filtered, current, viewerIndex, viewerUrl,
       selectMode, selected, selectedItems, hiddenSelected, selectionTags,
-      bulk, bulkTitle,
+      bulk, bulkTitle, bulkTargets, organizePlan,
       version: VERSION, opened, recent, reopen, folderName,
       db, dbTabs, dbStats, dbRows, dbPages, dbPageRows, dbTerms, importInput,
       openDb, closeDb, checkDb, syncDb, editRow, renameTerm, deleteTerm, clearDb, importDb,
