@@ -51,6 +51,7 @@ Les sauvegardes et la liste des dossiers récents sont propres au navigateur uti
 
 ## Versions
 
-Le numéro de version est la constante `VERSION` de `index.html`. Le build d'une version est une copie de
-cette page nommée `DashGallery-<version>.html`, et l'application `DashGallery-<version>.exe`, à joindre à la
-[release](https://github.com/desmond8500/DashGallery/releases) correspondante.
+Le numéro de version est la constante `VERSION` de `index.html`. Pour publier une version : changer ce numéro,
+ajouter sa section dans `CHANGELOG.md`, pousser sur `main`. GitHub Actions construit alors
+`DashGallery-<version>.exe` et `DashGallery-<version>.html`, vérifie que l'application s'ouvre, puis crée la
+[release](https://github.com/desmond8500/DashGallery/releases).

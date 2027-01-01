@@ -1,0 +1,72 @@
+# Publie une release à chaque nouvelle version (constante VERSION de index.html) poussée sur main.
+# Une version déjà publiée n'est jamais refaite.
+name: Release
+on:
+  push:
+    branches: [main]
+    paths: [index.html, 'app/**', CHANGELOG.md, .github/workflows/release.yml]
+permissions:
+  contents: write
+concurrency:
+  group: release
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+      - name: Lire la version
+        id: v
+        run: |
+          version=$(sed -n "s/^const VERSION = '\([^']*\)'.*/\1/p" index.html)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::VERSION invalide : $version"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          tags=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')
+          if grep -qxF "$version" <<< "$tags"; then
+            echo "La release $version existe déjà."
+          else
+            echo "new=1" >> "$GITHUB_OUTPUT"
+            awk -v v="## $version" '$0 == v {on=1; next} /^## / {on=0} on' CHANGELOG.md > notes.md
+            grep -q '[^[:space:]]' notes.md || { echo "::error::Section « ## $version » absente de CHANGELOG.md"; exit 1; }
+          fi
+      - uses: actions/setup-go@v7
+        if: steps.v.outputs.new
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - name: Construire
+        if: steps.v.outputs.new
+        run: |
+          app/build.sh windows/amd64
+          cp index.html "app/dist/DashGallery-${{ steps.v.outputs.version }}.html"
+      - name: Vérifier que la fenêtre s'ouvre et affiche la page
+        if: steps.v.outputs.new
+        shell: pwsh
+        run: |
+          $p = Start-Process "app/dist/DashGallery-${{ steps.v.outputs.version }}.exe" -PassThru
+          $ok = $false
+          foreach ($i in 1..45) {
+            Start-Sleep 1
+            $p.Refresh()
+            # La page garde une connexion ouverte : sa présence prouve qu'elle s'est chargée dans WebView2
+            $c = Get-NetTCPConnection -RemotePort 17843 -State Established -ErrorAction SilentlyContinue |
+              Where-Object { (Get-Process -Id $_.OwningProcess).Name -eq 'msedgewebview2' }
+            if ($c -and $p.MainWindowTitle -like 'DashGallery*') { $ok = $true; break }
+          }
+          "Fenêtre : « $($p.MainWindowTitle) », arrêtée : $($p.HasExited)"
+          Get-Content "$env:LOCALAPPDATA/DashGallery/dashgallery.log"
+          if (-not $ok) { throw "La page ne s'est pas affichée." }
+          [void]$p.CloseMainWindow()
+          if (-not $p.WaitForExit(20000)) { throw "L'application ne se ferme pas." }
+      - name: Publier
+        if: steps.v.outputs.new
+        run: |
+          v=${{ steps.v.outputs.version }}
+          gh release create "$v" "app/dist/DashGallery-$v.exe" "app/dist/DashGallery-$v.html" \
+            --target "$GITHUB_SHA" --title "DashGallery v$v" --notes-file notes.md
